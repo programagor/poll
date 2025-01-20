@@ -6,6 +6,7 @@ $dbHost = "mariadb";
 $dbName = "poll";
 $dbUser = "poll";
 $dbPass = "4C73A1EE89C7EF4A034F81DB4D937BD0B6D2B1392E8756463CCDF11F2BF9486A";
+define('PEPPER', "2F6DA63F54E271DD399242FEC488302AC2E20D8F9CE3FF5BD2309D529C647EAD");
 
 try {
     $pdo = new PDO("mysql:host=$dbHost;dbname=$dbName;charset=utf8mb4", $dbUser, $dbPass);
@@ -14,9 +15,48 @@ try {
     die("DB connection error: " . $e->getMessage());
 }
 
+
+
+/**
+ * Create a random hex salt of $numBytes length.
+ */
+function generateRandomSalt($numBytes = 32): string
+{
+    return bin2hex(random_bytes($numBytes));
+}
+
+/**
+ * Hash a password with salt + pepper + Argon2.
+ */
+function createPasswordHash(string $plainPassword, string $salt): string
+{
+    // 1) Combine password + pepper + salt
+    $peppered = $plainPassword . PEPPER . $salt;
+
+    // 2) Pre-hash with SHA3-512 (for arbitrarily long inputs).
+    //    We specify "true" for binary output, so Argon2 sees raw bytes.
+    $preHash = hash('sha3-512', $peppered, true);
+
+    // 3) Argon2 hash the result
+    return password_hash($preHash, PASSWORD_ARGON2ID);
+}
+
+/**
+ * Verify a given password against the stored Argon2 digest.
+ */
+function verifyPassword(string $plainPassword, string $dbHash, string $salt): bool
+{
+    $peppered = $plainPassword . PEPPER . $salt;
+    $preHash  = hash('sha3-512', $peppered, true);
+
+    return password_verify($preHash, $dbHash);
+}
+
+
 session_start(); // We'll store 'current_user_id' in the session
 
 $currentUserId = isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : null;
+
 
 
 /****************************************************
@@ -30,32 +70,152 @@ if (isset($_GET['action']) && $_GET['action'] === 'logout') {
     exit;
 }
 
+
+
+// If user is attempting to log in with a password
+if (isset($_POST['action']) && $_POST['action'] === 'login_with_password') {
+    $uId   = (int)($_POST['login_user_id'] ?? 0);
+    $plain = trim($_POST['the_password'] ?? "");
+
+    // Fetch the user row again
+    $stmt = $pdo->prepare("SELECT id, password_hash, salt FROM users WHERE id=:id");
+    $stmt->execute([':id' => $uId]);
+    $userRow = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$userRow) {
+        echo "<p style='color:red;'>User does not exist.</p>";
+        exit;
+    }
+
+    // If password_hash is null, no password needed, auto login
+    // But that scenario won't happen here, because we only come in if we saw a password_hash earlier
+    if ($userRow['password_hash'] === null) {
+        $_SESSION['user_id'] = $uId;
+        header("Location: /");
+        exit;
+    }
+
+    // Check password
+    $dbHash = $userRow['password_hash'];
+    $salt   = $userRow['salt'];
+    if (verifyPassword($plain, $dbHash, $salt)) {
+        // success
+        $_SESSION['user_id'] = $uId;
+        header("Location: /");
+        exit;
+    } else {
+        $_SESSION['flash_error'] = "Incorrect password.";
+        header("Location: ?login_user_id={$uId}");
+        exit;
+    }
+}
+
 // If user wants to log in as an existing user
 if (isset($_GET['login_user_id'])) {
     $uId = (int)$_GET['login_user_id'];
-    // Check if that user exists
-    $stmt = $pdo->prepare("SELECT id FROM users WHERE id=:id");
+
+    // Fetch user info
+    $stmt = $pdo->prepare("SELECT id, password_hash, salt FROM users WHERE id=:id");
     $stmt->execute([':id' => $uId]);
-    if ($stmt->fetch()) {
-        // Valid user
-        $_SESSION['user_id'] = $uId;
+    $userRow = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$userRow) {
+        // no such user
+        header("Location: /");
+        exit;
     }
-    header("Location: /");
-    exit;
+
+    // If there's NO password_hash => immediate login
+    if ($userRow['password_hash'] === null) {
+        $_SESSION['user_id'] = $uId;
+        header("Location: /");
+        exit;
+    }
+
+    // Otherwise, prompt for password
+    // We'll display a simple form:
+    ?>
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="UTF-8">
+      <title>Log In as <?php
+        $stmt = $pdo->prepare("SELECT name FROM users WHERE id=:id");
+        $stmt->execute([':id' => $uId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        echo htmlspecialchars($row['name']);
+      ?></title>
+      <link rel="stylesheet" href="styles.css">
+    </head>
+    <body>
+      <div class="container">
+        <h1>Enter Password</h1>
+        <p>Log in as: <strong><?php echo htmlspecialchars($row['name']); ?></strong></p>
+        <form method="POST">
+          <input type="hidden" name="action" value="login_with_password">
+          <input type="hidden" name="login_user_id" value="<?php echo $uId; ?>">
+          <?php if (isset($_SESSION['flash_error']) && $_SESSION['flash_error'] === "Incorrect password.") { ?>
+            <p style="color:red;">Incorrect password.</p>
+          <?php unset($_SESSION['flash_error']); } ?>
+          <input type="password" name="the_password" placeholder="Password" class="text-field">
+          <button type="submit" class="button">Log In</button>
+        </form>
+      </div>
+    </body>
+    </html>
+    <?php
+    exit; // Stop normal flow
 }
 
 // If user wants to create a new user
 if (isset($_POST['action']) && $_POST['action'] === 'create_user') {
     $newName = trim($_POST['new_user_name'] ?? "");
-    if ($newName !== "") {
-        $stmt = $pdo->prepare("INSERT INTO users (name) VALUES (:name)");
-        $stmt->execute([':name' => $newName]);
-        $newId = $pdo->lastInsertId();
-        $_SESSION['user_id'] = $newId;
+    $newPass = trim($_POST['new_user_password'] ?? "");
+
+    if ($newName === "") {
+        // no username provided
+        header("Location: /");
+        exit;
     }
+
+    // Check if user already exists
+    $checkStmt = $pdo->prepare("SELECT id FROM users WHERE name = :uname");
+    $checkStmt->execute([':uname' => $newName]);
+    if ($checkStmt->fetch()) {
+        $_SESSION['flash_error'] = "That username is already taken.";
+        header("Location: /");
+        exit;
+    }
+
+    // If password is blank => password_hash=null, salt=null
+    $passwordHash = null;
+    $salt = null;
+
+    if ($newPass !== "") {
+        $salt = generateRandomSalt(32);
+        $passwordHash = createPasswordHash($newPass, $salt);
+    }
+
+    // Insert user
+    $stmt = $pdo->prepare("
+        INSERT INTO users (name, password_hash, salt) 
+        VALUES (:name, :pwh, :salt)
+    ");
+    $stmt->execute([
+        ':name' => $newName,
+        ':pwh'  => $passwordHash,
+        ':salt' => $salt
+    ]);
+
+    // Get new ID
+    $newId = $pdo->lastInsertId();
+    // Log them in
+    $_SESSION['user_id'] = $newId;
+
     header("Location: /");
     exit;
 }
+
 
 
 /****************************************************
@@ -74,7 +234,7 @@ if (!$currentUserId) {
     </head>
     <body>
       <div class="container">
-      <h1>Non-fiction Book Club - nipaluna, lutruwita</h1>
+      <h1>Non-fiction Book Club - nipaluna, lutruwita - Polls</h1>
         <h2>Select User</h2>
         <p>Choose an existing user:</p>
         <ul>
@@ -91,7 +251,11 @@ if (!$currentUserId) {
         <h2>Create a New User</h2>
         <form method="POST">
             <input type="hidden" name="action" value="create_user">
+            <?php if (isset($_SESSION['flash_error']) && $_SESSION['flash_error'] === "That username is already taken.") { ?>
+                <p style="color:red;">That username is already taken.</p>
+            <?php unset($_SESSION['flash_error']); } ?>
             <input type="text" name="new_user_name" placeholder="New user name" class="text-field">
+            <input type="password" name="new_user_password" placeholder="Optional password" class="text-field">
             <button type="submit" class="button">Create &amp; Log In</button>
         </form>
       </div>
@@ -315,7 +479,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'vote') {
             echo htmlspecialchars($row['question'])." - ";
         }
     }
-  ?>Non-fiction Book Club - nipaluna, lutruwita</title>
+  ?>Non-fiction Book Club - nipaluna, lutruwita - Polls</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <!-- Link our external stylesheet -->
   <link rel="stylesheet" href="styles.css">
