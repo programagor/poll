@@ -26,7 +26,7 @@ $currentUserId = isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : null;
 // If user clicked "logout" link, clear the session
 if (isset($_GET['action']) && $_GET['action'] === 'logout') {
     session_destroy();
-    header("Location: index.php");
+    header("Location: /");
     exit;
 }
 
@@ -40,7 +40,7 @@ if (isset($_GET['login_user_id'])) {
         // Valid user
         $_SESSION['user_id'] = $uId;
     }
-    header("Location: index.php");
+    header("Location: /");
     exit;
 }
 
@@ -53,7 +53,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'create_user') {
         $newId = $pdo->lastInsertId();
         $_SESSION['user_id'] = $newId;
     }
-    header("Location: index.php");
+    header("Location: /");
     exit;
 }
 
@@ -67,14 +67,15 @@ if (!$currentUserId) {
     <html lang="en">
     <head>
       <meta charset="UTF-8">
-      <title>Login</title>
+      <title>Non-fiction Book Club - nipaluna, lutruwita - Polls - Login</title>
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <link rel="stylesheet" href="styles.css">
       <link rel="icon" href="favicon.png">
     </head>
     <body>
       <div class="container">
-        <h1>Select User</h1>
+      <h1>Non-fiction Book Club - nipaluna, lutruwita</h1>
+        <h2>Select User</h2>
         <p>Choose an existing user:</p>
         <ul>
         <?php
@@ -143,7 +144,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'create_poll') {
         }
     }
     // Go back to home
-    header("Location: index.php");
+    header("Location: /");
     exit;
 }
 
@@ -163,7 +164,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'delete_poll') {
             $delStmt->execute([':id'=>$pollId]);
         }
     }
-    header("Location: index.php");
+    header("Location: /");
     exit;
 }
 
@@ -182,7 +183,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'add_option') {
         ]);
     }
     // Return to poll page
-    header("Location: index.php?action=view_poll&id={$pollId}");
+    header("Location: ?action=view_poll&id={$pollId}");
     exit;
 }
 
@@ -234,7 +235,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'delete_option') {
         }
     }
 
-    header("Location: index.php?action=view_poll&id={$pollId}");
+    header("Location: ?action=view_poll&id={$pollId}");
     exit;
 }
 
@@ -249,7 +250,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'vote') {
     $pstmt->execute([':id'=>$pollId]);
     $pollRow = $pstmt->fetch(PDO::FETCH_ASSOC);
     if (!$pollRow) {
-        header("Location: index.php");
+        header("Location: /");
         exit;
     }
     $maxVotes = (int)$pollRow['max_votes'];
@@ -291,7 +292,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'vote') {
         ]);
     }
 
-    header("Location: index.php?action=view_poll&id=$pollId");
+    header("Location: ?action=view_poll&id=$pollId");
     exit;
 }
 
@@ -304,7 +305,17 @@ if (isset($_POST['action']) && $_POST['action'] === 'vote') {
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Poll System</title>
+  <title><?php
+    if (isset($_GET['action']) && $_GET['action'] === 'view_poll') {
+        $pollId = (int)($_GET['id'] ?? 0);
+        $stmt = $pdo->prepare("SELECT question FROM polls WHERE id=:id");
+        $stmt->execute([':id'=>$pollId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($row) {
+            echo htmlspecialchars($row['question'])." - ";
+        }
+    }
+  ?>Non-fiction Book Club - nipaluna, lutruwita</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <!-- Link our external stylesheet -->
   <link rel="stylesheet" href="styles.css">
@@ -397,6 +408,7 @@ echo "<div class='user-info'>You are: <strong>".htmlspecialchars($currentUserNam
 // Router: if ?action=view_poll&id=..., show single poll detail
 if (isset($_GET['action']) && $_GET['action'] === 'view_poll') {
     $pollId = (int)($_GET['id'] ?? 0);
+    echo "<h1>Non-fiction Book Club - nipaluna, lutruwita</h1>";
     showPollDetail($pdo, $pollId, $currentUserId);
 } else {
     // Otherwise, show the home page
@@ -411,7 +423,8 @@ echo "</div>"; // end .container
 
 function showHomePage($pdo, $currentUserId) {
     ?>
-    <h1>All Polls</h1>
+    <h1>Non-fiction Book Club - nipaluna, lutruwita</h1>
+    <h2>All Polls</h2>
     <button class="button" onclick="toggleCreatePoll()">Create a Poll</button>
     <div id="createPollContent" class="collapsible-content" style="display:none;">
         <form method="POST" class="form-box">
@@ -503,7 +516,7 @@ function renderPoll($pdo, $poll, $currentUserId, $showBackLink) {
     }
 
     // Link to poll detail
-    $linkToDetail = "index.php?action=view_poll&id={$pollId}";
+    $linkToDetail = "?action=view_poll&id={$pollId}";
     
     // Options + votes
     $sql = "
@@ -548,18 +561,16 @@ function renderPoll($pdo, $poll, $currentUserId, $showBackLink) {
         echo "<a href='{$linkToDetail}'>".htmlspecialchars($question)."</a>";
     } else {
         // detail page
-        echo htmlspecialchars($question)." &nbsp;|&nbsp; <a href='index.php' class='back-link'>Back to Home</a>";
+        echo htmlspecialchars($question)." &nbsp;|&nbsp; <a href='/' class='back-link'>Back to Home</a>";
     }
     echo "</h3>";
-
-    echo "<p class='max-votes'>Select at most {$maxVotes} item".($maxVotes>1?"s":"").".</p>";
-
+    
     // Poll creator
     if ($creatorName !== null) {
         echo "<p class='creator'><small>Created by: ".htmlspecialchars($creatorName)."</small></p>";
-    } elseif (!$pollOwner) {
-        echo "<p class='creator'><small>Created by: [unknown]</small></p>";
     }
+
+    echo "<p class='max-votes'>Select at most {$maxVotes} item".($maxVotes>1?"s":"").".</p>";
 
     // Delete poll if user can
     if (empty($pollOwner) || $pollOwner == $currentUserId) {

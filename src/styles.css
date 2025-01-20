@@ -23,14 +23,6 @@ body {
   text-align: right;
   margin-bottom: 1rem;
 }
-.logout-link {
-  margin-left: 10px;
-  color: #666;
-  text-decoration: none;
-}
-.logout-link:hover {
-  text-decoration: underline;
-}
 
 /* Buttons, forms, etc. */
 .button {
@@ -67,7 +59,7 @@ body {
 
 /* Collapsible content toggle */
 .collapsible-content {
-  margin-top: 1rem;
+    margin-bottom: 1rem;
 }
 
 /* Poll listing and poll detail */
@@ -80,7 +72,7 @@ body {
 }
 
 .poll-container h3 {
-  margin-top: 0;
+  margin: 0;
   font-size: 1.1rem;
 }
 
@@ -88,11 +80,12 @@ body {
 .max-votes {
   font-style: italic;
   color: #555;
+  margin-top: 0px;
 }
 
 /* Poll creator info */
 .creator {
-  margin: 0.5rem 0;
+  margin: 0;
   color: #555;
   font-size: 0.9rem;
 }
@@ -160,11 +153,11 @@ body {
 }
 
 /* "Back to Home" link in detail view */
-.back-link {
+a {
   text-decoration: none;
-  color: #666;
+  color: #2d6dad;
 }
-.back-link:hover {
+a:hover {
   text-decoration: underline;
 }
 
