@@ -17,6 +17,12 @@ if ($_SERVER['HTTP_HOST'] == "nonfiction-poll.mckay-bednar.net") {
     $dbUser = "poll";
     $dbPass = "4C73A1EE89C7EF4A034F81DB4D937BD0B6D2B1392E8756463CCDF11F2BF9486A";
     define('PEPPER', "2F6DA63F54E271DD399242FEC488302AC2E20D8F9CE3FF5BD2309D529C647EAD");
+} elseif ($_SERVER['HTTP_HOST'] == "poll-dev.mckay-bednar.net") {
+    $dbHost = "mariadb";
+    $dbName = "poll_dev";
+    $dbUser = "poll";
+    $dbPass = "4C73A1EE89C7EF4A034F81DB4D937BD0B6D2B1392E8756463CCDF11F2BF9486A";
+    define('PEPPER', "2F6DA63F54E271DD399242FEC488302AC2E20D8F9CE3FF5BD2309D529C647EAD");
 } else {
     die("Unknown domain.");
 }
@@ -602,65 +608,72 @@ if (isset($_POST['action']) && $_POST['action'] === 'remove_vote') {
 
   // For limiting max number of checkboxes per poll
   function setupMaxVotes(pollId, maxVotes) {
-      if (maxVotes <= 1) {
-          return; // No need for this logic
+    let checkboxes;
+      if (maxVotes > 1) {
+        checkboxes = document.querySelectorAll('.poll'+pollId+' input[type=checkbox].vote-check');
+      }  else if (maxVotes === 1) {
+        checkboxes = document.querySelectorAll('.poll'+pollId+' input[type=radio].vote-radio');
       }
-      let checkboxes = document.querySelectorAll('.poll'+pollId+' input[type=checkbox].vote-check');
-      function updateDisabled() {
-          let checkedCount = 0;
-          for (let cb of checkboxes) {
-              if (cb.checked) {
-                  checkedCount++;
-              }
-          }
-          // If we have maxVotes checked, disable the rest
-          if (checkedCount >= maxVotes) {
-              for (let cb of checkboxes) {
-                  if (!cb.checked) {
-                      cb.disabled = true;
-                  }
-              }
-          } else {
-              for (let cb of checkboxes) {
-                  cb.disabled = false;
-              }
-          }
-      }
-      // Attach event handlers
-      for (let cb of checkboxes) {
-          cb.addEventListener('change', function(){
-              updateDisabled();
-              // Immediately submit the vote
-              let isChecked = cb.checked ? 1 : 0;
-              let pollIdVal = cb.dataset.pollid;
-              let optIdVal  = cb.dataset.optid;
-              let form = document.createElement('form');
-              form.method = 'POST';
-              form.style.display = 'none';
+        function updateDisabled() {
+            if (maxVotes === 1) {
+                // For radio buttons, we don't need to disable anything
+                return;
+            }
+            let checkedCount = 0;
+            for (let cb of checkboxes) {
+                if (cb.checked) {
+                    checkedCount++;
+                }
+            }
+            // If we have maxVotes checked, disable the rest
+            if (checkedCount >= maxVotes) {
+                for (let cb of checkboxes) {
+                    if (!cb.checked) {
+                        cb.disabled = true;
+                    }
+                }
+            } else {
+                for (let cb of checkboxes) {
+                    cb.disabled = false;
+                }
+            }
+        }
+        // Attach event handlers
+        for (let cb of checkboxes) {
+            cb.addEventListener('change', function(){
+                updateDisabled();
+                // Immediately submit the vote
+                let isChecked = cb.checked ? 1 : 0;
+                let pollIdVal = cb.dataset.pollid;
+                let optIdVal  = cb.dataset.optid;
+                let form = document.createElement('form');
+                form.method = 'POST';
+                form.style.display = 'none';
 
-              let a1 = document.createElement('input');
-              a1.type='hidden'; a1.name='action'; a1.value='vote';
-              form.appendChild(a1);
+                let a1 = document.createElement('input');
+                a1.type='hidden'; a1.name='action'; a1.value='vote';
+                form.appendChild(a1);
 
-              let a2 = document.createElement('input');
-              a2.type='hidden'; a2.name='poll_id'; a2.value=pollIdVal;
-              form.appendChild(a2);
+                let a2 = document.createElement('input');
+                a2.type='hidden'; a2.name='poll_id'; a2.value=pollIdVal;
+                form.appendChild(a2);
 
-              let a3 = document.createElement('input');
-              a3.type='hidden'; a3.name='option_id'; a3.value=optIdVal;
-              form.appendChild(a3);
+                let a3 = document.createElement('input');
+                a3.type='hidden'; a3.name='option_id'; a3.value=optIdVal;
+                form.appendChild(a3);
 
-              let a4 = document.createElement('input');
-              a4.type='hidden'; a4.name='is_checked'; a4.value=isChecked;
-              form.appendChild(a4);
+                let a4 = document.createElement('input');
+                a4.type='hidden'; a4.name='is_checked'; a4.value=isChecked;
+                form.appendChild(a4);
 
-              document.body.appendChild(form);
-              form.submit();
-          });
-      }
-      // Initial pass
-      updateDisabled();
-  }
+                document.body.appendChild(form);
+                form.submit();
+            });
+        }
+        // Initial pass
+        updateDisabled();
+    }
+  
   </script>
 </head>
 <body>
@@ -883,12 +896,26 @@ function renderPoll($pdo, $poll, $currentUserId, $showBackLink) {
 
         echo "<div class='option-row {$pollClass}'>";
         // The checkbox
+        if ($maxVotes == 1) {
+            $type = "radio";
+            $className = "vote-radio"; 
+            // All radios in this poll share the same name
+            $nameAttr = "name='poll_{$pollId}'";
+        } else {
+            $type = "checkbox";
+            $className = "vote-check";
+            $nameAttr = ""; // each checkbox stands alone
+        }
+
+        // Mark checked or not
         $ch = $checked ? "checked" : "";
-        echo "<input type='checkbox' 
-                     class='vote-check' 
+
+        echo "<input type='{$type}' 
+                     class='{$className}' 
                      data-pollid='{$pollId}' 
                      data-optid='{$optId}' 
                      id='option_{$pollId}_{$optId}' 
+                     {$nameAttr}
                      {$ch}>";
         echo "<label for='option_{$pollId}_{$optId}'>";
         echo htmlspecialchars($optText);
@@ -956,6 +983,20 @@ function renderPoll($pdo, $poll, $currentUserId, $showBackLink) {
     echo "<input type='text' name='new_option_text' placeholder='Add new option...' class='text-field'>";
     echo "<button type='submit' class='button'>Add Option</button>";
     echo "</form>";
+
+    // If single-choice, show a "Remove my vote" button if user has voted
+    if ($maxVotes == 1) {
+        $vstmtC = $pdo->prepare("SELECT COUNT(*) FROM poll_responses WHERE poll_id=:pid AND user_id=:uid");
+        $vstmtC->execute([':pid'=>$pollId, ':uid'=>$currentUserId]);
+        $userVoteCount = $vstmtC->fetchColumn();
+        if ($userVoteCount > 0) {
+            echo "<form method='POST' class='remove-vote-form'>";
+            echo "<input type='hidden' name='action' value='remove_vote'>";
+            echo "<input type='hidden' name='poll_id' value='{$pollId}'>";
+            echo "<button type='submit' class='button'>Remove my vote</button>";
+            echo "</form>";
+        }
+    }
 
     echo "</div>";
 
