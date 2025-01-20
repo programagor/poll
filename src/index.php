@@ -2,11 +2,26 @@
 /****************************************************
  *  0) INITIAL SETUP: DB & HEADERS
  ****************************************************/
-$dbHost = "mariadb";
-$dbName = "poll";
-$dbUser = "poll";
-$dbPass = "4C73A1EE89C7EF4A034F81DB4D937BD0B6D2B1392E8756463CCDF11F2BF9486A";
-define('PEPPER', "2F6DA63F54E271DD399242FEC488302AC2E20D8F9CE3FF5BD2309D529C647EAD");
+
+ // If domain is nonfiction-poll.mckay-bednar.net, use db poll_nonfiction.
+ // If it is poll.mckay-bednar.net, use db poll.
+if ($_SERVER['HTTP_HOST'] == "nonfiction-poll.mckay-bednar.net") {
+    $dbHost = "mariadb";
+    $dbName = "poll_nonfiction";
+    $dbUser = "poll";
+    $dbPass = "4C73A1EE89C7EF4A034F81DB4D937BD0B6D2B1392E8756463CCDF11F2BF9486A";
+    define('PEPPER', "2F6DA63F54E271DD399242FEC488302AC2E20D8F9CE3FF5BD2309D529C647EAD");
+} elseif ($_SERVER['HTTP_HOST'] == "poll.mckay-bednar.net") {
+    $dbHost = "mariadb";
+    $dbName = "poll";
+    $dbUser = "poll";
+    $dbPass = "4C73A1EE89C7EF4A034F81DB4D937BD0B6D2B1392E8756463CCDF11F2BF9486A";
+    define('PEPPER', "2F6DA63F54E271DD399242FEC488302AC2E20D8F9CE3FF5BD2309D529C647EAD");
+} else {
+    die("Unknown domain.");
+}
+
+
 
 try {
     $pdo = new PDO("mysql:host=$dbHost;dbname=$dbName;charset=utf8mb4", $dbUser, $dbPass);
@@ -76,6 +91,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'logout') {
 if (isset($_POST['action']) && $_POST['action'] === 'login_with_password') {
     $uId   = (int)($_POST['login_user_id'] ?? 0);
     $plain = trim($_POST['the_password'] ?? "");
+    $return_to = $_POST['return_to'] ?? "/";
 
     // Fetch the user row again
     $stmt = $pdo->prepare("SELECT id, password_hash, salt FROM users WHERE id=:id");
@@ -91,7 +107,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'login_with_password') {
     // But that scenario won't happen here, because we only come in if we saw a password_hash earlier
     if ($userRow['password_hash'] === null) {
         $_SESSION['user_id'] = $uId;
-        header("Location: /");
+        header("Location: ".$return_to);
         exit;
     }
 
@@ -101,11 +117,11 @@ if (isset($_POST['action']) && $_POST['action'] === 'login_with_password') {
     if (verifyPassword($plain, $dbHash, $salt)) {
         // success
         $_SESSION['user_id'] = $uId;
-        header("Location: /");
+        header("Location: ".$return_to);
         exit;
     } else {
         $_SESSION['flash_error'] = "Incorrect password.";
-        header("Location: ?login_user_id={$uId}");
+        header("Location: ?login_user_id={$uId}&return_to=".urlencode($return_to));
         exit;
     }
 }
@@ -128,12 +144,17 @@ if (isset($_GET['login_user_id'])) {
     // If there's NO password_hash => immediate login
     if ($userRow['password_hash'] === null) {
         $_SESSION['user_id'] = $uId;
+        if (isset($_GET['return_to'])) {
+            header("Location: ".$_GET['return_to']);
+            exit;
+        }
         header("Location: /");
         exit;
     }
 
     // Otherwise, prompt for password
     // We'll display a simple form:
+    $return_to = isset($_GET['return_to']) ? htmlspecialchars($_GET['return_to']) : "/";
     ?>
     <!DOCTYPE html>
     <html>
@@ -144,7 +165,8 @@ if (isset($_GET['login_user_id'])) {
         $stmt->execute([':id' => $uId]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         echo htmlspecialchars($row['name']);
-      ?></title>
+      ?> - Non-fiction Book Club - Polls</title>
+      <meta name="viewport" content="width=device-width, initial-scale=1">
       <link rel="stylesheet" href="styles.css">
     </head>
     <body>
@@ -154,6 +176,7 @@ if (isset($_GET['login_user_id'])) {
         <form method="POST">
           <input type="hidden" name="action" value="login_with_password">
           <input type="hidden" name="login_user_id" value="<?php echo $uId; ?>">
+          <input type="hidden" name="return_to" value="<?php echo $return_to ?>">
           <?php if (isset($_SESSION['flash_error']) && $_SESSION['flash_error'] === "Incorrect password.") { ?>
             <p style="color:red;">Incorrect password.</p>
           <?php unset($_SESSION['flash_error']); } ?>
@@ -171,10 +194,12 @@ if (isset($_GET['login_user_id'])) {
 if (isset($_POST['action']) && $_POST['action'] === 'create_user') {
     $newName = trim($_POST['new_user_name'] ?? "");
     $newPass = trim($_POST['new_user_password'] ?? "");
+    $return_to = isset($_POST['return_to']) ? $_POST['return_to'] : "/";
 
     if ($newName === "") {
         // no username provided
-        header("Location: /");
+        $_SESSION['flash_error'] = "Username cannot be blank.";
+        header("Location: ".$return_to);
         exit;
     }
 
@@ -183,7 +208,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'create_user') {
     $checkStmt->execute([':uname' => $newName]);
     if ($checkStmt->fetch()) {
         $_SESSION['flash_error'] = "That username is already taken.";
-        header("Location: /");
+        header("Location: ".$return_to);
         exit;
     }
 
@@ -212,7 +237,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'create_user') {
     // Log them in
     $_SESSION['user_id'] = $newId;
 
-    header("Location: /");
+    header("Location: ".$return_to);
     exit;
 }
 
@@ -222,6 +247,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'create_user') {
  *  2) IF NOT LOGGED IN, SHOW LOGIN PAGE (and stop)
  ****************************************************/
 if (!$currentUserId) {
+    $return_to = urlencode($_SERVER['REQUEST_URI']);
     ?>
     <!DOCTYPE html>
     <html lang="en">
@@ -243,7 +269,7 @@ if (!$currentUserId) {
             foreach($userRows as $u) {
                 $uid = $u['id'];
                 $uname = htmlspecialchars($u['name']);
-                echo "<li><a href='?login_user_id={$uid}'>{$uname}</a></li>";
+                echo "<li><a href='?login_user_id={$uid}&return_to={$return_to}'>{$uname}</a></li>";
             }
         ?>
         </ul>
@@ -251,6 +277,7 @@ if (!$currentUserId) {
         <h2>Create a New User</h2>
         <form method="POST">
             <input type="hidden" name="action" value="create_user">
+            <input type="hidden" name="return_to" value="<?php echo htmlspecialchars($_SERVER['REQUEST_URI']); ?>">
             <?php if (isset($_SESSION['flash_error']) && $_SESSION['flash_error'] === "That username is already taken.") { ?>
                 <p style="color:red;">That username is already taken.</p>
             <?php unset($_SESSION['flash_error']); } ?>
@@ -487,12 +514,15 @@ if (isset($_POST['action']) && $_POST['action'] === 'vote') {
   <script>
   // Simple toggler for "Create Poll" collapsible
   function toggleCreatePoll() {
-      var c = document.getElementById('createPollContent');
-      if (c.style.display === 'none') {
-          c.style.display = 'block';
-      } else {
-          c.style.display = 'none';
-      }
+    const btn = document.getElementById('toggle-create-btn');
+    const content = document.getElementById('createPollContent');
+    if (content.style.display === 'none') {
+        content.style.display='block';
+        btn.classList.remove('collapsed');
+    } else {
+        content.style.display='none';
+        btn.classList.add('collapsed');
+    }
   }
 
   // For limiting max number of checkboxes per poll
@@ -588,10 +618,11 @@ echo "</div>"; // end .container
 function showHomePage($pdo, $currentUserId) {
     ?>
     <h1>Non-fiction Book Club - nipaluna, lutruwita</h1>
-    <h2>All Polls</h2>
-    <button class="button" onclick="toggleCreatePoll()">Create a Poll</button>
-    <div id="createPollContent" class="collapsible-content" style="display:none;">
-        <form method="POST" class="form-box">
+    <button class="toggle-button collapsed" id="toggle-create-btn" onclick="toggleCreatePoll()">
+      <span class="toggle-arrow">▶</span> Create a Poll
+    </button>
+    <div id="createPollContent" class="collapsible-content poll-container" style="display:none;">
+        <form method="POST">
             <input type="hidden" name="action" value="create_poll">
             <p>
               <label>Question:<br>
