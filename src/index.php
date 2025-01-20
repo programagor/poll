@@ -183,6 +183,7 @@ if (isset($_GET['login_user_id'])) {
           <input type="password" name="the_password" placeholder="Password" class="text-field">
           <button type="submit" class="button">Log In</button>
         </form>
+        <p><a href="<?php echo $return_to; ?>">Cancel</a></p>
       </div>
     </body>
     </html>
@@ -204,11 +205,48 @@ if (isset($_POST['action']) && $_POST['action'] === 'create_user') {
     }
 
     // Check if user already exists
-    $checkStmt = $pdo->prepare("SELECT id FROM users WHERE name = :uname");
+    $checkStmt = $pdo->prepare("SELECT id FROM users WHERE LOWER(name) = LOWER(:uname)");
     $checkStmt->execute([':uname' => $newName]);
     if ($checkStmt->fetch()) {
-        $_SESSION['flash_error'] = "That username is already taken.";
-        header("Location: ".$return_to);
+        // Log in as existing user that user has no password
+        $loginStmt = $pdo->prepare("SELECT id FROM users WHERE name = :uname AND password_hash IS NULL");
+        $loginStmt->execute([':uname' => $newName]);
+        $loginRow = $loginStmt->fetch(PDO::FETCH_ASSOC);
+        if ($loginRow) {
+            $_SESSION['user_id'] = $loginRow['id'];
+            header("Location: ".$return_to);
+            exit;
+        }
+        // look for one with password
+        
+        $loginStmt = $pdo->prepare("SELECT id FROM users WHERE LOWER(name) = LOWER(:uname) AND password_hash IS NOT NULL");
+        $loginStmt->execute([':uname' => $newName]);
+        $loginRow = $loginStmt->fetch(PDO::FETCH_ASSOC);
+        if ($loginRow) {
+            // if password was provided, compare with db:
+            if (isset($_POST['new_user_password']) && $_POST['new_user_password'] !== "") {
+                
+                // Check password
+                $dbHash = $userRow['password_hash'];
+                $salt   = $userRow['salt'];
+                if (verifyPassword($plain, $dbHash, $salt)) {
+                    // success
+                    $_SESSION['user_id'] = $uId;
+                    header("Location: ".$return_to);
+                    exit;
+                }
+                $_SESSION['flash_error'] = "Incorrect password.";
+                header("Location: ?login_user_id={$uId}&return_to=".urlencode($return_to));
+                exit;
+                
+            }
+            header("Location: ?login_user_id=".$loginRow['id']."&return_to=".urlencode($return_to));
+            exit;
+        }
+
+        
+
+
         exit;
     }
 
@@ -274,16 +312,16 @@ if (!$currentUserId) {
         ?>
         </ul>
         <hr>
-        <h2>Create a New User</h2>
+        <h2>Please enter your name</h2>
         <form method="POST">
             <input type="hidden" name="action" value="create_user">
             <input type="hidden" name="return_to" value="<?php echo htmlspecialchars($_SERVER['REQUEST_URI']); ?>">
             <?php if (isset($_SESSION['flash_error']) && $_SESSION['flash_error'] === "That username is already taken.") { ?>
                 <p style="color:red;">That username is already taken.</p>
             <?php unset($_SESSION['flash_error']); } ?>
-            <input type="text" name="new_user_name" placeholder="New user name" class="text-field">
-            <input type="password" name="new_user_password" placeholder="Optional password" class="text-field">
-            <button type="submit" class="button">Create &amp; Log In</button>
+            <input type="text" name="new_user_name" placeholder="Your name" class="text-field">
+            <!--<input type="password" name="new_user_password" placeholder="Optional password" class="text-field">-->
+            <button type="submit" class="button">Continue</button>
         </form>
       </div>
     </body>
@@ -446,44 +484,81 @@ if (isset($_POST['action']) && $_POST['action'] === 'vote') {
     }
     $maxVotes = (int)$pollRow['max_votes'];
 
-    if ($isChecked) {
-        // user wants to add a vote
-        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM poll_responses WHERE poll_id=:pid AND user_id=:uid");
-        $countStmt->execute([
-            ':pid'=>$pollId,
-            ':uid'=>$currentUserId
+    // <-- NEW: Different logic if maxVotes == 1 (radio) vs. >1 (checkbox)
+    if ($maxVotes === 1) {
+        // Remove any existing vote for this user in this poll:
+        $removeOld = $pdo->prepare("DELETE FROM poll_responses WHERE poll_id=:pid AND user_id=:uid");
+        $removeOld->execute([
+            ':pid' => $pollId,
+            ':uid' => $currentUserId
         ]);
-        $voteCount = $countStmt->fetchColumn();
-        if ($voteCount < $maxVotes) {
-            // Insert if not already voting for that option
-            $dupeCheck = $pdo->prepare("SELECT id FROM poll_responses 
-                                        WHERE poll_id=:pid AND option_id=:oid AND user_id=:uid");
-            $dupeCheck->execute([
-                ':pid'=>$pollId, 
-                ':oid'=>$optId, 
+        // If user clicked a radio (is_checked=1), insert the new vote
+        if ($isChecked) {
+            $ins = $pdo->prepare("INSERT INTO poll_responses (poll_id, option_id, user_id) 
+                                  VALUES (:pid, :oid, :uid)");
+            $ins->execute([
+                ':pid'=>$pollId,
+                ':oid'=>$optId,
                 ':uid'=>$currentUserId
             ]);
-            if (!$dupeCheck->fetch()) {
-                $ins = $pdo->prepare("INSERT INTO poll_responses (poll_id, option_id, user_id) 
-                                      VALUES (:pid, :oid, :uid)");
-                $ins->execute([
-                    ':pid'=>$pollId,
-                    ':oid'=>$optId,
-                    ':uid'=>$currentUserId
-                ]);
-            }
         }
     } else {
-        // user wants to remove a vote
-        $del = $pdo->prepare("DELETE FROM poll_responses WHERE poll_id=:pid AND option_id=:oid AND user_id=:uid");
-        $del->execute([
-            ':pid'=>$pollId,
-            ':oid'=>$optId,
-            ':uid'=>$currentUserId
-        ]);
+        // Original multiple-choice logic
+        // user wants to add a vote
+        if ($isChecked) {
+            $countStmt = $pdo->prepare("SELECT COUNT(*) FROM poll_responses WHERE poll_id=:pid AND user_id=:uid");
+            $countStmt->execute([
+                ':pid'=>$pollId,
+                ':uid'=>$currentUserId
+            ]);
+            $voteCount = $countStmt->fetchColumn();
+            if ($voteCount < $maxVotes) {
+                // Insert if not already voting for that option
+                $dupeCheck = $pdo->prepare("SELECT id FROM poll_responses 
+                                            WHERE poll_id=:pid AND option_id=:oid AND user_id=:uid");
+                $dupeCheck->execute([
+                    ':pid'=>$pollId, 
+                    ':oid'=>$optId, 
+                    ':uid'=>$currentUserId
+                ]);
+                if (!$dupeCheck->fetch()) {
+                    $ins = $pdo->prepare("INSERT INTO poll_responses (poll_id, option_id, user_id) 
+                                          VALUES (:pid, :oid, :uid)");
+                    $ins->execute([
+                        ':pid'=>$pollId,
+                        ':oid'=>$optId,
+                        ':uid'=>$currentUserId
+                    ]);
+                }
+            }
+        } else {
+            // user wants to remove a vote
+            $del = $pdo->prepare("DELETE FROM poll_responses 
+                                  WHERE poll_id=:pid 
+                                    AND option_id=:oid 
+                                    AND user_id=:uid");
+            $del->execute([
+                ':pid'=>$pollId,
+                ':oid'=>$optId,
+                ':uid'=>$currentUserId
+            ]);
+        }
     }
 
     header("Location: ?action=view_poll&id=$pollId");
+    exit;
+}
+
+// Action to remove vote for single-choice polls
+if (isset($_POST['action']) && $_POST['action'] === 'remove_vote') {
+    $pollId = (int)($_POST['poll_id'] ?? 0);
+    // Remove all votes for this user for the poll
+    $del = $pdo->prepare("DELETE FROM poll_responses WHERE poll_id=:pid AND user_id=:uid");
+    $del->execute([
+        ':pid' => $pollId,
+        ':uid' => $currentUserId
+    ]);
+    header("Location: ?action=view_poll&id={$pollId}");
     exit;
 }
 
@@ -527,6 +602,9 @@ if (isset($_POST['action']) && $_POST['action'] === 'vote') {
 
   // For limiting max number of checkboxes per poll
   function setupMaxVotes(pollId, maxVotes) {
+      if (maxVotes <= 1) {
+          return; // No need for this logic
+      }
       let checkboxes = document.querySelectorAll('.poll'+pollId+' input[type=checkbox].vote-check');
       function updateDisabled() {
           let checkedCount = 0;
@@ -635,7 +713,7 @@ function showHomePage($pdo, $currentUserId) {
               </label>
             </p>
             <p>
-              <label><input type="checkbox" name="is_anonymous" value="1"> Anonymous poll?</label>
+              <label><input type="checkbox" name="is_anonymous" value="1" checked> Anonymous Poll</label>
             </p>
             <p>
               <label>Initial Options (one per line):<br>
@@ -765,7 +843,7 @@ function renderPoll($pdo, $poll, $currentUserId, $showBackLink) {
         echo "<p class='creator'><small>Created by: ".htmlspecialchars($creatorName)."</small></p>";
     }
 
-    echo "<p class='max-votes'>Select at most {$maxVotes} item".($maxVotes>1?"s":"").".</p>";
+    echo "<p class='max-votes'>Select".($maxVotes>1?" at most":"")." {$maxVotes} item".($maxVotes>1?"s":"")."</p>";
 
     // Delete poll if user can
     if (empty($pollOwner) || $pollOwner == $currentUserId) {
