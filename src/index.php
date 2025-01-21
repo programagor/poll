@@ -74,6 +74,15 @@ function verifyPassword(string $plainPassword, string $dbHash, string $salt): bo
 }
 
 
+session_set_cookie_params([
+    'lifetime' => 60 * 60 * 24 * 365 * 5, // 5 years
+    'path'     => '/',
+    'domain'   => $_SERVER['HTTP_HOST'],
+    'secure'   => true,
+    'httponly' => true,
+    'samesite' => 'Strict'
+]);
+ini_set('session.gc_maxlifetime', 60 * 60 * 24 * 365 * 5); // 5 years
 session_start(); // We'll store 'current_user_id' in the session
 
 $currentUserId = isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : null;
