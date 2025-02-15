@@ -22,6 +22,7 @@ CREATE TABLE polls (
   is_anonymous TINYINT(1) NOT NULL DEFAULT 0,
   user_id INT NULL,                        -- poll's creator
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  closing_at DATETIME NULL,                -- poll closing time
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 );
 
