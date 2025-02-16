@@ -1082,21 +1082,21 @@ function renderPoll($pdo, $poll, $currentUserId, $showBackLink) {
     }
 
     // Form to add an option
-    ?>
-    <form method="POST" class="add-option-form">
-        <input type="hidden" name="action" value="add_option">
-        <input type="hidden" name="poll_id" value="<?php echo $pollId; ?>">
-        <input type="text" name="new_option_text" placeholder="Add new option..." class="text-field">
-        <button type="submit" class="button">Add Option</button>
-    </form>
-    <?php
+    if (!$isClosed) { ?>
+        <form method="POST" class="add-option-form">
+            <input type="hidden" name="action" value="add_option">
+            <input type="hidden" name="poll_id" value="<?php echo $pollId; ?>">
+            <input type="text" name="new_option_text" placeholder="Add new option..." class="text-field">
+            <button type="submit" class="button">Add Option</button>
+        </form>
+    <?php }
 
     // If single-choice, show a "Remove my vote" button if user has voted
     if ($maxVotes == 1) {
         $vstmtC = $pdo->prepare("SELECT COUNT(*) FROM poll_responses WHERE poll_id=:pid AND user_id=:uid");
         $vstmtC->execute([':pid'=>$pollId, ':uid'=>$currentUserId]);
         $userVoteCount = $vstmtC->fetchColumn();
-        if ($userVoteCount > 0) {
+        if ($userVoteCount > 0 && !$isClosed) {
             ?>
             <form method="POST" class="remove-vote-form">
                 <input type="hidden" name="action" value="remove_vote">
