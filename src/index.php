@@ -3,14 +3,19 @@
  *  0) INITIAL SETUP: DB & HEADERS
  ****************************************************/
 
+/* variable that holds the title of the page based on the domain */
+$pageTitle = "";
+
  // If domain is nonfiction-poll.mckay-bednar.net, use db poll_nonfiction.
  // If it is poll.mckay-bednar.net, use db poll.
 if ($_SERVER['HTTP_HOST'] == "nonfiction-poll.mckay-bednar.net") {
+    $pageTitle = "Non-fiction Book Club - nipaluna, lutruwita - Polls";
     $dbHost = "mariadb";
     $dbName = "poll_nonfiction";
     $dbUser = "poll";
     $dbPass = "4C73A1EE89C7EF4A034F81DB4D937BD0B6D2B1392E8756463CCDF11F2BF9486A";
     define('PEPPER', "2F6DA63F54E271DD399242FEC488302AC2E20D8F9CE3FF5BD2309D529C647EAD");
+    $pageTitle = "Non-fiction Book Club - nipaluna, lutruwita - Polls";
 } elseif ($_SERVER['HTTP_HOST'] == "poll.mckay-bednar.net") {
     $dbHost = "mariadb";
     $dbName = "poll";
@@ -18,6 +23,7 @@ if ($_SERVER['HTTP_HOST'] == "nonfiction-poll.mckay-bednar.net") {
     $dbPass = "4C73A1EE89C7EF4A034F81DB4D937BD0B6D2B1392E8756463CCDF11F2BF9486A";
     define('PEPPER', "2F6DA63F54E271DD399242FEC488302AC2E20D8F9CE3FF5BD2309D529C647EAD");
 } elseif ($_SERVER['HTTP_HOST'] == "poll-dev.mckay-bednar.net") {
+    $pageTitle = "Polls - Dev";
     $dbHost = "mariadb";
     $dbName = "poll_dev";
     $dbUser = "poll";
@@ -26,8 +32,6 @@ if ($_SERVER['HTTP_HOST'] == "nonfiction-poll.mckay-bednar.net") {
 } else {
     die("Unknown domain.");
 }
-
-
 
 try {
     $pdo = new PDO("mysql:host=$dbHost;dbname=$dbName;charset=utf8mb4", $dbUser, $dbPass);
@@ -179,8 +183,8 @@ if (isset($_GET['login_user_id'])) {
         $stmt = $pdo->prepare("SELECT name FROM users WHERE id=:id");
         $stmt->execute([':id' => $uId]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
-        echo htmlspecialchars($row['name']);
-      ?> - Non-fiction Book Club - Polls</title>
+        echo htmlspecialchars($row['name'])." | ".$pageTitle;
+      ?></title>
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <link rel="stylesheet" href="styles.css">
     </head>
@@ -306,7 +310,7 @@ if (!$currentUserId) {
     <html lang="en">
     <head>
       <meta charset="UTF-8">
-      <title>Non-fiction Book Club - nipaluna, lutruwita - Polls - Login</title>
+      <title>Log In | <?php echo $pageTitle; ?></title>
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <link rel="stylesheet" href="styles.css">
       <link rel="icon" href="favicon.png">
@@ -359,14 +363,23 @@ if (isset($_POST['action']) && $_POST['action'] === 'create_poll') {
     $rawOptions = trim($_POST['initial_options'] ?? "");
 
     if ($question !== "" && $maxVotes >= 1) {
-        // Insert poll
-        $stmt = $pdo->prepare("INSERT INTO polls (question, max_votes, is_anonymous, user_id) 
-                               VALUES (:q, :mv, :anon, :uid)");
+
+        $closingAt = null;
+        if (isset($_POST['has_closing']) && $_POST['has_closing'] === '1' && !empty($_POST['closing_at'])) {
+            // Convert the datetime-local value to a MySQL DATETIME string
+            $closingAt = date('Y-m-d H:i:s', strtotime($_POST['closing_at']));
+        }
+
+        $stmt = $pdo->prepare("
+            INSERT INTO polls (question, max_votes, is_anonymous, user_id, closing_at) 
+            VALUES (:q, :mv, :anon, :uid, :closing_at)
+        ");
         $stmt->execute([
-            ':q'    => $question,
-            ':mv'   => $maxVotes,
-            ':anon' => $isAnon,
-            ':uid'  => $currentUserId
+            ':q'           => $question,
+            ':mv'          => $maxVotes,
+            ':anon'        => $isAnon,
+            ':uid'         => $currentUserId,
+            ':closing_at'  => $closingAt
         ]);
         $pollId = $pdo->lastInsertId();
 
@@ -490,7 +503,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'vote') {
     $isChecked = (int)($_POST['is_checked'] ?? 0); 
 
     // Find poll info for max_votes
-    $pstmt = $pdo->prepare("SELECT max_votes FROM polls WHERE id=:id");
+    $pstmt = $pdo->prepare("SELECT max_votes, closing_at FROM polls WHERE id=:id");
     $pstmt->execute([':id'=>$pollId]);
     $pollRow = $pstmt->fetch(PDO::FETCH_ASSOC);
     if (!$pollRow) {
@@ -498,6 +511,15 @@ if (isset($_POST['action']) && $_POST['action'] === 'vote') {
         exit;
     }
     $maxVotes = (int)$pollRow['max_votes'];
+    if (!empty($pollRow['closing_at'])) {
+        $closing = new DateTime($pollRow['closing_at']);
+        $now = new DateTime();
+        if ($now > $closing) {
+            // Poll is closed—reject vote changes.
+            header("Location: ?action=view_poll&id=$pollId");
+            exit;
+        }
+    }
 
     // <-- NEW: Different logic if maxVotes == 1 (radio) vs. >1 (checkbox)
     if ($maxVotes === 1) {
@@ -567,6 +589,19 @@ if (isset($_POST['action']) && $_POST['action'] === 'vote') {
 // Action to remove vote for single-choice polls
 if (isset($_POST['action']) && $_POST['action'] === 'remove_vote') {
     $pollId = (int)($_POST['poll_id'] ?? 0);
+    // Has the poll closed?
+    $pstmt = $pdo->prepare("SELECT max_votes, closing_at FROM polls WHERE id=:id");
+    $pstmt->execute([':id'=>$pollId]);
+    $pollRow = $pstmt->fetch(PDO::FETCH_ASSOC);
+    if (!empty($pollRow['closing_at'])) {
+        $closing = new DateTime($pollRow['closing_at']);
+        $now = new DateTime();
+        if ($now > $closing) {
+            // Poll is closed—reject vote changes.
+            header("Location: ?action=view_poll&id=$pollId");
+            exit;
+        }
+    }
     // Remove all votes for this user for the poll
     $del = $pdo->prepare("DELETE FROM poll_responses WHERE poll_id=:pid AND user_id=:uid");
     $del->execute([
@@ -593,10 +628,11 @@ if (isset($_POST['action']) && $_POST['action'] === 'remove_vote') {
         $stmt->execute([':id'=>$pollId]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         if ($row) {
-            echo htmlspecialchars($row['question'])." - ";
+            echo htmlspecialchars($row['question'])." | ".$pageTitle;
         }
     }
-  ?>Non-fiction Book Club - nipaluna, lutruwita - Polls</title>
+    echo $pageTitle;
+  ?></title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <!-- Link our external stylesheet -->
   <link rel="stylesheet" href="styles.css">
@@ -618,9 +654,9 @@ if (isset($_POST['action']) && $_POST['action'] === 'remove_vote') {
   // For limiting max number of checkboxes per poll
   function setupMaxVotes(pollId, maxVotes) {
     let checkboxes;
-      if (maxVotes > 1) {
+      if (maxVotes > 1 || maxVotes == 0) {
         checkboxes = document.querySelectorAll('.poll'+pollId+' input[type=checkbox].vote-check');
-      }  else if (maxVotes === 1) {
+      }  else {
         checkboxes = document.querySelectorAll('.poll'+pollId+' input[type=radio].vote-radio');
       }
         function updateDisabled() {
@@ -628,6 +664,14 @@ if (isset($_POST['action']) && $_POST['action'] === 'remove_vote') {
                 // For radio buttons, we don't need to disable anything
                 return;
             }
+            if (maxVotes === 0) {
+                // For no votes allowed, disable all
+                for (let cb of checkboxes) {
+                    cb.disabled = true;
+                }
+                return;
+            }
+            // Count checked boxes
             let checkedCount = 0;
             for (let cb of checkboxes) {
                 if (cb.checked) {
@@ -737,6 +781,21 @@ function showHomePage($pdo, $currentUserId) {
             <p>
               <label><input type="checkbox" name="is_anonymous" value="1" checked> Anonymous Poll</label>
             </p>
+
+            <p>
+              <label>
+                <input type="checkbox" id="has_closing" name="has_closing" value="1" 
+                    onchange="document.getElementById('closing_at_field').style.display = this.checked ? 'block' : 'none';">
+                Set closing date
+              </label>
+            </p>
+            <div id="closing_at_field" style="display: none;">
+              <label>
+                Closing Date/Time:<br>
+                <input type="datetime-local" name="closing_at" class="text-field">
+              </label>
+            </div>
+            
             <p>
               <label>Initial Options (one per line):<br>
                 <textarea name="initial_options" rows="5" cols="50" placeholder="Option A
@@ -867,6 +926,32 @@ function renderPoll($pdo, $poll, $currentUserId, $showBackLink) {
 
     echo "<p class='max-votes'>Select".($maxVotes>1?" at most":"")." {$maxVotes} item".($maxVotes>1?"s":"")."</p>";
 
+    if (!empty($poll['closing_at'])) {
+        $now = new DateTime();
+        $closing = new DateTime($poll['closing_at']);
+        if ($closing > $now) {
+            $interval = $now->diff($closing);
+            // Choose the largest nonzero unit:
+            if ($interval->y > 0) {
+                $timeStr = "in " . $interval->y . " year" . ($interval->y > 1 ? "s" : "");
+            } elseif ($interval->m > 0) {
+                $timeStr = "in " . $interval->m . " month" . ($interval->m > 1 ? "s" : "");
+            } elseif ($interval->d > 0) {
+                $timeStr = "in " . $interval->d . " day" . ($interval->d > 1 ? "s" : "");
+            } elseif ($interval->h > 0) {
+                $timeStr = "in " . $interval->h . " hour" . ($interval->h > 1 ? "s" : "");
+            } elseif ($interval->i > 0) {
+                $timeStr = "in " . $interval->i . " minute" . ($interval->i > 1 ? "s" : "");
+            } else {
+                $timeStr = "in " . $interval->s . " second" . ($interval->s > 1 ? "s" : "");
+            }
+            echo "<p class='closing-info' title='Closes at " . $closing->format('Y-m-d H:i:s') . "'>Closes {$timeStr}</p>";
+        } else {
+            echo "<p class='closing-info'>Closed</p>";
+        }
+    }
+
+
     // Delete poll if user can
     if (empty($pollOwner) || $pollOwner == $currentUserId) {
         echo "<p>
@@ -919,13 +1004,24 @@ function renderPoll($pdo, $poll, $currentUserId, $showBackLink) {
         // Mark checked or not
         $ch = $checked ? "checked" : "";
 
+        $isClosed = false;
+        if (!empty($poll['closing_at'])) {
+            $now = new DateTime();
+            $closing = new DateTime($poll['closing_at']);
+            if ($now > $closing) {
+                $isClosed = true;
+            }
+        }
+        
+        $disabledAttr = $isClosed ? "disabled" : "";
+        // Then, when outputting the input element:
         echo "<input type='{$type}' 
                      class='{$className}' 
                      data-pollid='{$pollId}' 
                      data-optid='{$optId}' 
                      id='option_{$pollId}_{$optId}' 
                      {$nameAttr}
-                     {$ch}>";
+                     {$ch} {$disabledAttr}>";
         echo "<label for='option_{$pollId}_{$optId}'>";
         echo htmlspecialchars($optText);
         echo "</label>";
@@ -986,12 +1082,14 @@ function renderPoll($pdo, $poll, $currentUserId, $showBackLink) {
     }
 
     // Form to add an option
-    echo "<form method='POST' class='add-option-form'>";
-    echo "<input type='hidden' name='action' value='add_option'>";
-    echo "<input type='hidden' name='poll_id' value='{$pollId}'>";
-    echo "<input type='text' name='new_option_text' placeholder='Add new option...' class='text-field'>";
-    echo "<button type='submit' class='button'>Add Option</button>";
-    echo "</form>";
+    ?>
+    <form method="POST" class="add-option-form">
+        <input type="hidden" name="action" value="add_option">
+        <input type="hidden" name="poll_id" value="<?php echo $pollId; ?>">
+        <input type="text" name="new_option_text" placeholder="Add new option..." class="text-field">
+        <button type="submit" class="button">Add Option</button>
+    </form>
+    <?php
 
     // If single-choice, show a "Remove my vote" button if user has voted
     if ($maxVotes == 1) {
@@ -999,11 +1097,13 @@ function renderPoll($pdo, $poll, $currentUserId, $showBackLink) {
         $vstmtC->execute([':pid'=>$pollId, ':uid'=>$currentUserId]);
         $userVoteCount = $vstmtC->fetchColumn();
         if ($userVoteCount > 0) {
-            echo "<form method='POST' class='remove-vote-form'>";
-            echo "<input type='hidden' name='action' value='remove_vote'>";
-            echo "<input type='hidden' name='poll_id' value='{$pollId}'>";
-            echo "<button type='submit' class='button'>Remove my vote</button>";
-            echo "</form>";
+            ?>
+            <form method="POST" class="remove-vote-form">
+                <input type="hidden" name="action" value="remove_vote">
+                <input type="hidden" name="poll_id" value="<?php echo $pollId; ?>">
+                <button type="submit" class="button">Remove my vote</button>
+            </form>
+            <?php
         }
     }
 

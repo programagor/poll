@@ -83,6 +83,16 @@
     color: #555;
     margin-top: 0px;
     margin-bottom: 0.5rem;
+    margin-right: 2rem;
+    display: inline-block;
+  }
+
+  .closing-info {
+    font-style: italic;
+    color: #555;
+    margin-top: -0.5rem;
+    margin-bottom: 0.5rem;
+    display: inline-block;
   }
   
   .creator {
