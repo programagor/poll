@@ -792,7 +792,7 @@ function showHomePage($pdo, $currentUserId) {
             <div id="closing_at_field" style="display: none;">
               <label>
                 Closing Date/Time:<br>
-                <input type="datetime-local" name="closing_at" class="text-field">
+                <input type="datetime-local" name="closing_at" class="text-field" value="<?php echo date('Y-m-d', strtotime('+14 days'))."T23:59:59"; ?>">
               </label>
             </div>
             
@@ -848,6 +848,64 @@ function showPollDetail($pdo, $pollId, $currentUserId) {
     }
     renderPoll($pdo, $poll, $currentUserId, /*showBackLink=*/true);
 }
+
+function processLabel($label) {
+    // Regex to match URLs that start with http, https, or ftp
+    $urlPattern = '/((?:https?:\/\/|ftp:\/\/)\S+)/i';
+    return preg_replace_callback($urlPattern, function ($matches) {
+        $url = $matches[0];
+        $title = fetchURLTitle($url); // See next section for implementation
+        // Return an anchor with the title and an icon
+        return '<a href="' . htmlspecialchars($url) . '" target="_blank" class="link_icon">'
+            . htmlspecialchars($title) . ' 🔗</a>';
+    }, $label);
+}
+
+function fetchURLTitle($url) {
+    // Validate URL
+    if (filter_var($url, FILTER_VALIDATE_URL) === false) {
+        return $url;
+    }
+
+    // Connect to Redis
+    $redis = new Redis();
+    $redisAvailable = false;
+    try {
+        $redis->connect('redis', 6379);
+        $redisAvailable = true;
+    } catch (Exception $e) {
+        error_log("Could not connect to Redis: " . $e->getMessage());
+    }
+    
+    // Cache key for this URL
+    $cacheKey = 'poll_title_cache_' . md5($url);
+    if ($redisAvailable) {
+        $cached = $redis->get($cacheKey);
+        if ($cached !== false) {
+            return $cached;
+        }
+    }
+    
+    // Fetch title using cURL
+    $ch = curl_init($url);
+    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+    curl_setopt($ch, CURLOPT_MAXREDIRS, 5);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    $html = curl_exec($ch);
+    curl_close($ch);
+    
+    $title = $url; // Fallback to raw URL
+    if ($html && preg_match('/<title>(.*?)<\/title>/is', $html, $matches)) {
+        $title = trim($matches[1]);
+    }
+    
+    // Cache the title for 30 days if possible
+    if ($redisAvailable) {
+        $redis->setex($cacheKey, 60 * 60 * 24 * 30, $title);
+    }
+    return $title;
+}
+
 
 function renderPoll($pdo, $poll, $currentUserId, $showBackLink) {
     $pollId     = $poll['id'];
@@ -969,7 +1027,7 @@ function renderPoll($pdo, $poll, $currentUserId, $showBackLink) {
     $pollClass = "poll".$pollId;
     foreach($options as $opt) {
         $optId       = $opt['option_id'];
-        $optText     = $opt['option_text'];
+        $optText     = processLabel(htmlspecialchars($opt['option_text']));
         $optCreator  = $opt['option_creator'];
         $voteCount   = $opt['vote_count'];
         $checked     = in_array($optId, $userVotes);
@@ -1023,7 +1081,7 @@ function renderPoll($pdo, $poll, $currentUserId, $showBackLink) {
                      {$nameAttr}
                      {$ch} {$disabledAttr}>";
         echo "<label for='option_{$pollId}_{$optId}'>";
-        echo htmlspecialchars($optText);
+        echo $optText;
         echo "</label>";
 
         // If we know the option's creator
